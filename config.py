@@ -27,10 +27,10 @@ class Config:
         # Example: nfs_server="192.168.1.241", nfs_share="/pv"
         self.nfs_server = cfg.get('nfs_server', 'kubeserver.localdomain')
         self.nfs_share = cfg.get('nfs_share', '/pv')
-        
+
         # Optional: Use Gateway API instead of traditional Ingress (default: False for backward compatibility)
         self.use_gateway_api = cfg.get('use_gateway_api', False)
-        
+
         # COMMENTED: Optional storage provisioning method selection
         # self.use_storageclass_pvcs = cfg.get('use_storageclass_pvcs', False)
         # When True: uses StorageClass (0-pvcs-storageclass.yaml) for dynamic provisioning
@@ -40,21 +40,21 @@ class Config:
         self.postgres = Config.Postgres(cfg['postgres'])
         self.keycloak = Config.Keycloak(cfg['keycloak'])
         self.oidc = Config.OIDC(cfg['oidc'])
-        
+
         # Optional: Platform admin user (simple fields, not a class)
         if 'platform_admin_user' in cfg:
             pa = cfg['platform_admin_user']
-            if pa.get('password', 'supersecret_platform_admin') == 'supersecret_platform_admin':  
+            if pa.get('password', 'supersecret_platform_admin') == 'supersecret_platform_admin':
                 pass   # the default password is not acceptable
             else:
                 self.platform_admin_username = pa.get('username')
                 self.platform_admin_email = pa.get('email')
                 self.platform_admin_password = pa.get('password')
-        
+
         # Optional: Let's Encrypt configuration for TLS certificates
         if 'letsencrypt' in cfg:
             self.letsencrypt = Config.LetsEncrypt(cfg['letsencrypt'])
-            
+
         # Optional: Tracer service configuration
         if 'tracer' in cfg:
             self.tracer = Config.Tracer(cfg['tracer'])
@@ -70,6 +70,10 @@ class Config:
         # Optional: Guacamole PostgreSQL configuration
         if 'guacamole' in cfg:
             self.guacamole = Config.Guacamole(cfg['guacamole'])
+
+        # Optional: Jobman configuration
+        if 'jobman' in cfg:
+            self.jobman = Config.Jobman(cfg['jobman'])
 
     class Postgres:
         def __init__(self, pg: dict):
@@ -94,10 +98,11 @@ class Config:
             self.admin_password = kc['admin_password']
             self.db_password = kc['db_password']
             self.admin_emails = kc['admin_emails']
-            
+            self.http_relative_path = kc.get('http_relative_path', '/')
+
             # Optional: client_secret for dataset-service authentication
             self.client_secret = kc.get('client_secret', '')
-            
+
             # IDP LSRI configuration (optional)
             if 'idp_lsri' in kc:
                 self.idp_lsri = Config.Keycloak.Idp_lsri(kc['idp_lsri'])
@@ -186,10 +191,20 @@ class Config:
         def __init__(self, gc: dict):
             if 'password' not in gc:
                 raise ValueError("Missing required guacamole config key: 'password'")
+            if 'user_creator_password' not in gc or not gc['user_creator_password']:
+                raise ValueError("Missing required guacamole config key: 'user_creator_password'")
+
             self.db_password = gc['password']
             self.username = gc.get('username', 'guacamole')
             self.database = gc.get('database', 'guacamole')
             self.admin_password = gc.get('adminPassword', '')
+            self.user_creator_password = str(gc['user_creator_password']).strip()
+
+    class Jobman:
+        def __init__(self, jb: dict):
+            # Optional override for the JSON object at settings.job.resources
+            # embedded in jobman-service/config-ws.yaml ConfigMap.
+            self.ws_job_resources = jb.get('ws_job_resources')
 
 
 def load_config(logger, config_file_path):

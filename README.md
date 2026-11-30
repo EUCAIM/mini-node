@@ -13,7 +13,6 @@ The installation script (`install.py`) automates the deployment of:
 - Kubeapps (application management)
 - Kubernetes Dashboard
 - DSWS Operator (workspace management)
-- Traefik (ingress controller)
 - cert-manager (SSL certificate management)
 
 ## Prerequisites
@@ -29,7 +28,8 @@ The following tools must be installed before running the installation:
 
 1. **Python 3** with dependencies
    ```bash
-   sudo apt-get install python3 python3-pip python3-yaml
+   sudo apt-get update
+   sudo apt-get -y install python3 python3-pip python3-yaml
    ```
 
 2. **Git** (version control)
@@ -41,6 +41,8 @@ The following tools must be installed before running the installation:
    ```bash
    curl -fsSL https://get.docker.com -o get-docker.sh
    sudo sh get-docker.sh
+   sudo usermod -aG docker $USER
+   newgrp docker   # or log out and back in for group changes to take effect
    ```
 
 4. **Minikube** *(only for development/single-node setup — skip if using a production Kubernetes cluster)*
@@ -63,10 +65,11 @@ The following tools must be installed before running the installation:
    curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
    ```
 
-7. **Node.js / npm** *(required for orthanc-wrapper on production clusters)*
+7. **Node.js / npm** *(required for Jobman build steps and the Orthanc wrapper on production clusters)*
    ```bash
    sudo apt-get install nodejs npm
    ```
+   > Required before installing Jobman, because the installer builds/installs the Jobman frontend assets with Node.js/npm.
 
 ### Required Repositories
 
@@ -78,19 +81,15 @@ Some repositories must be cloned manually before running the installation:
    cd mini-node
    ```
 
-- **k8s-deploy-node** — all Helm charts and Kubernetes manifests
+- **k8s-deploy-node** — Kubernetes manifests and bundled Jobman deployment assets for this integration branch
   ```bash
-  git clone --branch mininode https://github.com/EUCAIM/k8s-deploy-node.git
+  git clone --branch 11-integrate-jobman-mini-node https://github.com/EUCAIM/k8s-deploy-node.git
   ```
-
-- **jobman** — job manager service *(cloned inside k8s-deploy-node)*
-  ```bash
-  cd k8s-deploy-node
-  git clone --depth 1 --branch v2.2.6 https://github.com/EUCAIM/jobman.git
-  ```
+  This branch already includes the `jobman-service/` manifests and related Jobman assets, so no separate `EUCAIM/jobman` clone is required.
 
 - **dataset-explorer** — web frontend *(cloned inside k8s-deploy-node)*
   ```bash
+  cd k8s-deploy-node
   git clone https://github.com/EUCAIM/dataset-explorer.git
   cd ..
   ```
@@ -103,7 +102,10 @@ Some repositories must be cloned manually before running the installation:
    - Contains: domain, passwords, database settings, OIDC configuration, etc.
    
    The first time you must create your own private copy from the template  
-   and adjust the values in your copy according to your deployment case using your favorite editor:
+   and adjust the values in your copy according to your deployment case using your favorite editor, mke sure to update at least:
+   - `host_path`: must match the host directory mounted into Minikube (e.g., `/home/ubuntu/<host-data-path>/`).
+   - `public_domain`: your node's domain (or `"localhost"` for local/tunneled access).
+   - `oidc`: replace all `[]` placeholders in `authorization_endpoint`, `jwks_endpoint`, `issuer`, and `redirect_uri` with your `public_domain`.
    ```
    cp config.yaml config.private.yaml
    nano config.private.yaml
@@ -157,10 +159,14 @@ The script supports the deployment on Kubernetes, selected via the `--k8s` flag:
    ```bash
    minikube start --mount --mount-string="/home/ubuntu/<host-data-path>:/var/hostpath-provisioner"
    ```
-
-3. **Run the installation**
+3. **Find the best flavour for your installation**
+   - local: Keycloack, Dataset-service, Orthanc, Postgres, Dsws, Kubeapps, Guacamole and Jobman-services.
+   - federated: local + Federated-search and FTS.
+   - t2-install: Keycloack, Dataset-service, Postgres and FTS.
+   - t3-install: Keycloack, Dataset-service, Posgres, Dsws, Jobman-service and FTS.
+5. **Run the installation**
    ```bash
-   python3 install.py <flavor>              # flavor: micro | mini | standard
+   python3 install.py <flavor>              # flavor: local | federated | t2-install | t3-install
    # or explicitly:
    python3 install.py <flavor> --release minikube
    ```

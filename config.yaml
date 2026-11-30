@@ -57,7 +57,7 @@ oidc:
   redirect_uri: "https://[]/guacamole/"
   username_claim_type: "preferred_username"
   groups_claim_type: "groups"
-  node_name: "your_node_name"
+
 
 orthanc:
   patient_id_encryption_key: "your_secret_encryption_key_here"
@@ -68,7 +68,7 @@ orthanc:
   kc_admin_password: "tupassword_keycloak"
   db_orthanc_password: "tupassword_db_orthanc"
   db_keycloak_password: "tupassword_db_keycloak"
-  kc_client_secret: "tupassword_client_secret"
+    # kc_client_secret: "tupassword_client_secret"
   svc_internal_user: "svc-internal"
   svc_internal_password: "tupassword_svc"
   auth_secret_key: "una_clave_larga_aleatoria_de_al_menos_32_chars"
@@ -85,11 +85,66 @@ guacamole:
   password: "password"
   database: "guacamole"
   adminPassword: "xxxxxxxxx"
+  user_creator_password: "xxxxxxxxx"
+
+jobman:
+  # Optional: override settings.json -> job.resources used by jobman-service
+  # (config-ws.yaml ConfigMap). If omitted, defaults from the manifest are kept.
+  ws_job_resources:
+    default: "no-gpu"
+    label: "chaimeleon.eu/jobResourcesFlavor"
+    predefined:
+      - name: "small-gpu"
+        description: ""
+        maxRunTime: 16
+        resources:
+          requests:
+            cpu: "3000m"
+            memory: "28G"
+            nvidia.com/gpu: 1
+          limits:
+            cpu: "6000m"
+            memory: "28G"
+            nvidia.com/gpu: 1
+      - name: "medium-gpu"
+        description: ""
+        maxRunTime: 24
+        resources:
+          requests:
+            cpu: "7000m"
+            memory: "60G"
+            nvidia.com/gpu: 1
+          limits:
+            cpu: "8000m"
+            memory: "60G"
+            nvidia.com/gpu: 1
+      - name: "large-gpu"
+        description: ""
+        maxRunTime: 24
+        resources:
+          requests:
+            cpu: "7000m"
+            memory: "60G"
+            nvidia.com/gpu: 1
+          limits:
+            cpu: "8000m"
+            memory: "60G"
+            nvidia.com/gpu: 1
+      - name: "no-gpu"
+        description: ""
+        maxRunTime: 8
+        resources:
+          requests:
+            cpu: "7000m"
+            memory: "60G"
+          limits:
+            cpu: "8000m"
+            memory: "60G"
 
 focus:
   provider: "myprovidername"
     # Short provider identifier, e.g. 'upv' — used in beam app IDs
-  proxy_private_key_pem: ""
+  proxy_private_key_pem: "k8s-deploy-node/federated-search/proxy.priv.pem"
   focus_api_key: "changeme"
     # API key for the focus application (from beam broker registration)
   dataset_service_auth_header: "changeme"
@@ -101,5 +156,4 @@ focus:
     # and persisted so that both sides always use the SAME value.
   beam_broker_url: "https://broker.eucaim.cancerimage.eu"
     # URL of the EUCAIM beam broker
-  root_crt_pem: "root_ca_cert.pem"
-
+  root_crt_pem: "../../root_ca_cert.pem"

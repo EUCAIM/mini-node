@@ -18,7 +18,7 @@ class KeycloakAdminAPIClient:
         self.apiURL = urllib.parse.urlparse(apiURL)
         if self.apiURL.hostname is None: raise Exception('Wrong apiUrl.')
         self.authClient = authClient
-        
+
     def _get_connection(self):
         if self.apiURL.hostname is None: raise Exception('Wrong apiUrl.')
         return http.client.HTTPSConnection(self.apiURL.hostname, self.apiURL.port)
@@ -79,7 +79,7 @@ class KeycloakAdminAPIClient:
         logging.root.debug('Getting user from KeycloakAdminAPI...')
         user = self._GET_JSON("users/"+userId)
         if "attributes" in user and attributeName in user["attributes"]:
-            return user["attributes"][attributeName][0] # If the attribute is repeated there will be more than one items, 
+            return user["attributes"][attributeName][0] # If the attribute is repeated there will be more than one items,
                                                         # but let's return only the first value.
         else: return None
 
@@ -111,7 +111,7 @@ class KeycloakAdminAPIClient:
             raise KeycloakAdminAPIException('Internal server error: KeycloakAdminAPI call failed.', httpStatusCode)
         logging.root.debug('KeycloakAdminAPI call success.')
 
-    
+
     def createSpecialUser(self, username, email, firstName, lastName, groupPaths: list[str]):
         logging.root.debug('Creating user with KeycloakAdminAPI...')
         user = {
