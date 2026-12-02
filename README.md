@@ -92,6 +92,7 @@ Some repositories must be cloned manually before running the installation:
   cd k8s-deploy-node
   git clone https://github.com/EUCAIM/dataset-explorer.git
   cd ..
+
   ```
 
 
@@ -100,16 +101,15 @@ Some repositories must be cloned manually before running the installation:
 1. **config.private.yaml** - Main configuration file
    - Template: `config.yaml`
    - Contains: domain, passwords, database settings, OIDC configuration, etc.
-   
-   The first time you must create your own private copy from the template  
-   and adjust the values in your copy according to your deployment case using your favorite editor, mke sure to update at least:
-   - `host_path`: must match the host directory mounted into Minikube (e.g., `/home/ubuntu/<host-data-path>/`).
-   - `public_domain`: your node's domain (or `"localhost"` for local/tunneled access).
-   - `oidc`: replace all `[]` placeholders in `authorization_endpoint`, `jwks_endpoint`, `issuer`, and `redirect_uri` with your `public_domain`.
+  The first time you must create your own private copy from the template and adjust the values in your copy according to your deployment case.
    ```
    cp config.yaml config.private.yaml
    nano config.private.yaml
    ```
+  After that, you must update at least:
+   - `host_path`: must match the host directory mounted into Minikube (e.g., `/home/ubuntu/<host-data-path>/`).
+   - `public_domain`: your node's domain (or `"localhost"` for local/tunneled access).
+   - `oidc`: replace all `[]` placeholders in `authorization_endpoint`, `jwks_endpoint`, `issuer`, and `redirect_uri` with your `public_domain`.
 
    Optional field for user-management jobs talking to kube-apiserver:
    ```yaml
@@ -129,7 +129,7 @@ Some repositories must be cloned manually before running the installation:
     - Prefer a private/internal IP in `nfs_server`.
     - If `nfs_server` is empty, installer tries `managed-nfs-storage` StorageClass parameters.
 
-2. **eucaim-node-realm.private.json** - Keycloak realm configuration
+1. **eucaim-node-realm.private.json** - Keycloak realm configuration
    - Template: `eucaim-node-realm.json`
    - Contains: client secrets, realm settings, identity providers
    
