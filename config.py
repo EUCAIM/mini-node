@@ -71,6 +71,10 @@ class Config:
         if 'guacamole' in cfg:
             self.guacamole = Config.Guacamole(cfg['guacamole'])
 
+        # Optional: Jobman configuration
+        if 'jobman' in cfg:
+            self.jobman = Config.Jobman(cfg['jobman'])
+
     class Postgres:
         def __init__(self, pg: dict):
             required = ['db_password', 'username', 'database']
@@ -195,6 +199,13 @@ class Config:
             self.database = gc.get('database', 'guacamole')
             self.admin_password = gc.get('adminPassword', '')
             self.user_creator_password = str(gc['user_creator_password']).strip()
+
+    class Jobman:
+        def __init__(self, jb: dict):
+            # Optional override for the JSON object at settings.job.resources
+            # embedded in jobman-service/config-ws.yaml ConfigMap.
+            self.ws_job_resources = jb.get('ws_job_resources')
+
 
 def load_config(logger, config_file_path):
     if not os.path.exists(config_file_path):

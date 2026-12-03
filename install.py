@@ -16,6 +16,7 @@ import sys
 
 from auth import AuthClient
 from config import *
+from keycloak_admin_api import KeycloakAdminAPIClient
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG_FILE_PATH = "config.private.yaml"
@@ -372,6 +373,23 @@ def cmd_output(command):
     except Exception as e:
         print(f"Error executing command: {e}")
         return ""
+
+
+def ensure_priorityclass(name: str, value: int, description: str):
+    '''Create a PriorityClass if missing; warn and skip if an existing value differs.
+    Kubernetes forbids mutating an existing PriorityClass value.
+    '''
+    existing_value = cmd_output(f"{KUBECTL} get priorityclass {name} -o jsonpath='{{.value}}' 2>/dev/null").strip()
+    if existing_value:
+        if existing_value == str(value):
+            print(f" PriorityClass {name} already exists with value {value}")
+            return
+        print(
+            f" Warning: PriorityClass {name} already exists with value {existing_value}; "
+            f"desired value is {value}. Keeping the existing immutable value to avoid a failed update."
+        )
+        return
+    cmd(f"{KUBECTL} create priorityclass {name} --value={value} --description='{description}'")
 
 
 def generate_random_password(length: int = 16) -> str:
@@ -819,6 +837,7 @@ class Auth_client_secrets():
         self.CLIENT_JOBMAN_SERVICE_SECRET = existing_secrets.get('jobman-service', generate_random_password(32))
         self.CLIENT_KUBERNETES_SECRET = existing_secrets.get('kubernetes', generate_random_password(32))
         self.CLIENT_KUBERNETES_OPERATOR_SECRET = existing_secrets.get('kubernetes-operator', generate_random_password(32))
+        self.CLIENT_DESKTOPS_CLEANER_SECRET = existing_secrets.get('desktops-cleaner', generate_random_password(32))
         self.CLIENT_ORTHANC_SECRET = existing_secrets.get('orthanc') or generate_random_password(32)
 
         if existing_secrets:
@@ -870,13 +889,28 @@ def install_keycloak(auth_client_secrets: Auth_client_secrets):
     cmd("sleep 5")
 
     _nodes = cmd_output(f"{KUBECTL} get nodes -o jsonpath='{{.items[*].metadata.name}}' 2>/dev/null").strip().split()
-    for _n in _nodes:
-        cmd(f"{KUBECTL} label nodes {_n} chaimeleon.eu/target=core-services --overwrite || true")
-    cmd(f"{KUBECTL} create priorityclass core-services --value=1000 --description='Priority class for core services' || true")
-    cmd(f"{KUBECTL} create priorityclass core-applications --value=900 --description='Priority class for core applications' || true")
+    if not _nodes:
+        print(" Warning: no Kubernetes nodes are ready yet; skipping node labels for core-services")
+    else:
+        for _n in _nodes:
+            cmd(f"{KUBECTL} label nodes {_n} chaimeleon.eu/target=core-services --overwrite || true")
+
+    for name, value, description in (
+        ("core-services", 1000, "Priority class for core services"),
+        ("core-applications", 900, "Priority class for core applications"),
+    ):
+        ensure_priorityclass(name, value, description)
 
     if USE_MINIKUBE:
-        cmd("minikube ssh -- 'sudo rm -rf /var/hostpath-provisioner 2>/dev/null; sudo mkdir -p /var/hostpath-provisioner && sudo rm -rf /var/hostpath-provisioner/keycloak && sudo mkdir -p /var/hostpath-provisioner/keycloak/postgres-data /var/hostpath-provisioner/keycloak/themes-data /var/hostpath-provisioner/keycloak/standalone-deployments && sudo chmod -R 777 /var/hostpath-provisioner/keycloak'")
+        cmd(
+            "minikube ssh -- 'sudo mkdir -p /var/hostpath-provisioner /var/hostpath-provisioner/keycloak "
+            "/var/hostpath-provisioner/keycloak/postgres-data "
+            "/var/hostpath-provisioner/keycloak/themes-data "
+            "/var/hostpath-provisioner/keycloak/standalone-deployments && "
+            "sudo rm -rf /var/hostpath-provisioner/keycloak/* 2>/dev/null || true && "
+            "sudo chmod -R 777 /var/hostpath-provisioner/keycloak && "
+            "ls -ld /var/hostpath-provisioner /var/hostpath-provisioner/keycloak'"
+        )
     else:
         cmd(f"sudo mkdir -p {_kc_postgres_data} {_themes_data_dir} {_standalone_deployments_dir}")
         cmd(f"sudo chmod -R 777 {_kc_base}")
@@ -1209,6 +1243,7 @@ def install_keycloak(auth_client_secrets: Auth_client_secrets):
                 l = l.replace("{{ CLIENT_JOBMAN_SERVICE_SECRET }}", auth_client_secrets.CLIENT_JOBMAN_SERVICE_SECRET)
                 l = l.replace("{{ CLIENT_KUBERNETES_SECRET }}", auth_client_secrets.CLIENT_KUBERNETES_SECRET)
                 l = l.replace("{{ CLIENT_KUBERNETES_OPERATOR_SECRET }}", auth_client_secrets.CLIENT_KUBERNETES_OPERATOR_SECRET)
+                l = l.replace("{{ CLIENT_DESKTOPS_CLEANER_SECRET }}", auth_client_secrets.CLIENT_DESKTOPS_CLEANER_SECRET)
                 l = l.replace("{{ CLIENT_ORTHANC_SECRET }}", auth_client_secrets.CLIENT_ORTHANC_SECRET)
                 fout.write(l)
 
@@ -3050,17 +3085,25 @@ def install_kubeapps(CONFIG, client_kubernetes_secret: str):
         # Create namespace
         cmd("minikube kubectl -- create namespace kubeapps || true")
 
-        # Label node for core services
+        # Label all cluster nodes for core services instead of assuming the node is named minikube.
         if USE_MINIKUBE:
-            cmd("minikube kubectl -- label nodes minikube chaimeleon.eu/target=core-services --overwrite")
+            _nodes = cmd_output(f"{KUBECTL} get nodes -o jsonpath='{{.items[*].metadata.name}}' 2>/dev/null").strip().split()
+            if not _nodes:
+                print(" Warning: no Kubernetes nodes are ready yet; skipping node labels for core-services")
+            else:
+                for _n in _nodes:
+                    cmd(f"{KUBECTL} label nodes {_n} chaimeleon.eu/target=core-services --overwrite || true")
         else:
             _first_node = cmd_output("kubectl get nodes -o jsonpath='{.items[0].metadata.name}' 2>/dev/null").strip()
             if _first_node:
                 cmd(f"kubectl label nodes {_first_node} chaimeleon.eu/target=core-services --overwrite || true")
 
-        # Create priority classes if not exist
-        cmd("minikube kubectl -- create priorityclass core-services --value=1000 --description='Priority class for core services' || true")
-        cmd("minikube kubectl -- create priorityclass core-applications --value=900 --description='Priority class for core applications' || true")
+        # Create priority classes idempotently without failing when they already exist.
+        for name, value, description in (
+            ("core-services", 1000, "Priority class for core services"),
+            ("core-applications", 900, "Priority class for core applications"),
+        ):
+            ensure_priorityclass(name, value, description)
 
         # Update values.yaml with configuration
         values_file = "values.yaml"
@@ -4424,7 +4467,7 @@ def install_fed_search(CONFIG):
             f"minikube kubectl -- create secret generic api-keys"
             f" --namespace federated-search"
             f" --from-literal=FOCUS_API_KEY={CONFIG.focus.focus_api_key}"
-            f" --from-literal=DATASET_SERVICE_AUTH_HEADER='{_auth_header}'"
+            f" --from-literal=DATASET_SERVICE_AUTH_HEADER='{_auth_header if _auth_header else f'Secret {CONFIG.focus.dataset_service_auth_header}'}'"
             f" --dry-run=client -o yaml | minikube kubectl -- apply -f -"
         )
         print(" Secret 'api-keys' applied")
@@ -5154,12 +5197,7 @@ def install_orthanc(CONFIG, auth_client_secrets=None):
                 _deploy_content = _f.read()
             _deploy_content = _deploy_content.replace("YOURDOMAIN", CONFIG.public_domain)
             _deploy_docs = [doc for doc in yaml.safe_load_all(_deploy_content) if doc]
-            _keycloak_relative_path = getattr(getattr(CONFIG, 'keycloak', None), 'http_relative_path', '/')
-            _forced_keycloak_uri = build_keycloak_service_realm_url(
-                service_url="http://keycloak.keycloak.svc.cluster.local:8080",
-                realm="EUCAIM-NODE",
-                http_relative_path=_keycloak_relative_path,
-            )
+            _public_keycloak_uri = f"https://{CONFIG.public_domain}/auth/realms/EUCAIM-NODE/"
             for _doc in _deploy_docs:
                 if _doc.get('kind') == 'Deployment' and _doc.get('metadata', {}).get('name') == 'orthanc-auth-service':
                     for _container in _doc.get('spec', {}).get('template', {}).get('spec', {}).get('containers', []):
@@ -5167,7 +5205,7 @@ def install_orthanc(CONFIG, auth_client_secrets=None):
                             continue
                         for _env in _container.get('env', []):
                             if _env.get('name') == 'KEYCLOAK_URI':
-                                _env['value'] = _forced_keycloak_uri
+                                _env['value'] = _public_keycloak_uri
                                 break
             if not wrapper_payload_available:
                 print(
@@ -5179,7 +5217,7 @@ def install_orthanc(CONFIG, auth_client_secrets=None):
             cmd("minikube kubectl -- apply -f orthanc-deploy.private.yaml")
             cmd(
                 "minikube kubectl -- -n orthanc set env deployment/orthanc-auth-service "
-                f"KEYCLOAK_URI={_forced_keycloak_uri}",
+                f"KEYCLOAK_URI={_public_keycloak_uri}",
                 exit_on_error=False,
             )
 
@@ -5346,6 +5384,31 @@ def install_clinical_data_sql_db():
         print(f"  Error during clinical-data-sql-db installation: {e}")
     finally:
         os.chdir(prev_dir)
+
+
+def create_platform_admin_user(auth_client_secrets: Auth_client_secrets):
+    if CONFIG is None:
+        raise Exception("CONFIG is None")
+    if not hasattr(CONFIG, "platform_admin_username"):
+        print("Skipping platform admin creation because it's not defined in config.")
+        return
+
+    print(f"\n Creating platform admin user in Keycloak...")
+    auth_endpoint = f"https://{CONFIG.public_domain}/auth/realms/EUCAIM-NODE/protocol/openid-connect/token"
+    auth_client = AuthClient(auth_endpoint, 'dataset-service', login_as_service_account=True,
+                             client_secret=auth_client_secrets.CLIENT_DATASET_SERVICE_SECRET)
+    keycloak_admin_api_endpoint = f"https://{CONFIG.public_domain}/auth/admin/realms/EUCAIM-NODE/"
+    admin_client = KeycloakAdminAPIClient(auth_client, keycloak_admin_api_endpoint)
+
+    admin_client.createSpecialUser(
+        username = CONFIG.platform_admin_username,
+        email = CONFIG.platform_admin_email,
+        firstName = "Platform",
+        lastName = "Manager",
+        groupPaths = ["/cloud-services-and-security-management"]
+    )
+    admin_client.putPasswordToUser(CONFIG.platform_admin_username, CONFIG.platform_admin_password)
+    print(f" platform admin user successfully created in Keycloak")
 
 
 def uninstall_mini_node(config=None, purge_data=False):
@@ -5600,6 +5663,7 @@ def install(flavor):
 
     # Keycloak is installed in all flavors
     install_keycloak(auth_client_secrets)
+    create_platform_admin_user(auth_client_secrets)
 
     # Configure kube-apiserver with OIDC - done AFTER Keycloak so the OIDC issuer URL is reachable
     try:
