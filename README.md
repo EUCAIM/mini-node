@@ -107,7 +107,7 @@ Some repositories must be cloned manually before running the installation:
    nano config.private.yaml
    ```
   After that, you must update at least:
-   - `host_path`: must match the host directory mounted into Minikube (e.g., `/home/ubuntu/<host-data-path>/`).
+   - `host_path`: must match the host directory mounted into Minikube (see Option A 2nd instruction).
    - `public_domain`: your node's domain (or `"localhost"` for local/tunneled access).
    - `oidc`: replace all `[]` placeholders in `authorization_endpoint`, `jwks_endpoint`, `issuer`, and `redirect_uri` with your `public_domain`.
 
