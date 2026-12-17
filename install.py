@@ -13,10 +13,12 @@ import yaml
 import subprocess
 import time
 import sys
+import zipfile
 
 from auth import AuthClient
 from config import *
 from keycloak_admin_api import KeycloakAdminAPIClient
+import private_tls
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG_FILE_PATH = "config.private.yaml"
@@ -1179,11 +1181,14 @@ def install_keycloak(auth_client_secrets: Auth_client_secrets):
                 if file_size < 5000:
                     continue
 
-                # Verify it's a valid ZIP/JAR file
-                verify_result = cmd(f"unzip -t {jar_path} >/dev/null 2>&1", exit_on_error=False, echo=False)
-                if verify_result == 0:
-                    success = True
-                    break
+                # Verify it's a valid ZIP/JAR archive without requiring external unzip
+                try:
+                    with zipfile.ZipFile(jar_path, "r") as jar_archive:
+                        if jar_archive.testzip() is None:
+                            success = True
+                            break
+                except (zipfile.BadZipFile, OSError):
+                    pass
 
             # Wait before retry (exponential backoff)
             if attempt < max_retries - 1:
@@ -1586,10 +1591,11 @@ def create_dataset_service_pvcs():
             "/var/hostpath-provisioner/dataset-service/dataset-service-data",
             "/var/hostpath-provisioner/dataset-service/datalake",
             "/var/hostpath-provisioner/dataset-service/datasets",
+            "/var/hostpath-provisioner/orthanc/orthanc-storage",
         ]
         for d in dirs:
             cmd(f"minikube ssh -- 'sudo mkdir -p {d}'")
-        cmd("minikube ssh -- 'sudo chmod -R 777 /var/hostpath-provisioner/dataset-service/'")
+        cmd("minikube ssh -- 'sudo chmod -R 777 /var/hostpath-provisioner/dataset-service/ /var/hostpath-provisioner/orthanc/orthanc-storage'")
         print("  Host directories created.")
     else:
         print(f"  Creating required storage directories under {CONFIG.host_path}...")
@@ -1601,10 +1607,12 @@ def create_dataset_service_pvcs():
             os.path.join(CONFIG.host_path, "dataset-service", "datasets"),
             os.path.join(CONFIG.host_path, "dataset-service", "dataset-service-data", "datalake"),
             os.path.join(CONFIG.host_path, "dataset-service", "dataset-service-data", "datalake", "storage_link"),
+            os.path.join(CONFIG.host_path, "orthanc", "orthanc-storage"),
         ]
         for d in dirs:
             cmd(f"sudo mkdir -p {shlex.quote(d)}", exit_on_error=False)
         cmd(f"sudo chmod -R 777 {shlex.quote(os.path.join(CONFIG.host_path, 'dataset-service'))}", exit_on_error=False)
+        cmd(f"sudo chmod -R 777 {shlex.quote(os.path.join(CONFIG.host_path, 'orthanc', 'orthanc-storage'))}", exit_on_error=False)
         print("  Storage directories prepared.")
 
     if not os.path.exists(pvcs_path):
@@ -1993,8 +2001,23 @@ def install_dataset_explorer(CONFIG):
         host_ui_dir_legacy = os.path.join(CONFIG.host_path, "dataset-service/ui")
         host_ui_dir = os.path.join(CONFIG.host_path, "dataset-service/dataset-service-data/ui")
 
-        # Create tarball of build
-        cmd("sudo tar -czf /tmp/dataset-explorer-build.tar.gz -C build .")
+        # Detect build output directory (Vite outputs to dist/, legacy CRA to build/)
+        if os.path.isfile(os.path.join("dist", "index.html")):
+            build_output_dir = "dist"
+        elif os.path.isfile(os.path.join("build", "index.html")):
+            build_output_dir = "build"
+        elif os.path.isdir("dist"):
+            build_output_dir = "dist"
+        elif os.path.isdir("build"):
+            build_output_dir = "build"
+        else:
+            raise RuntimeError(
+                f"Dataset Explorer build output directory not found in {dataset_explorer_dir} "
+                "(expected 'dist/' or 'build/')"
+            )
+
+        # Create tarball of build output
+        cmd(f"sudo tar -czf /tmp/dataset-explorer-build.tar.gz -C {shlex.quote(build_output_dir)} .")
 
         # Copy to both locations
         for ui_dir in [host_ui_dir_legacy, host_ui_dir]:
@@ -5790,7 +5813,16 @@ if __name__ == '__main__':
                         help="Remove resources installed by this script (keeps core cluster components)")
     parser.add_argument("--purge-data", action="store_true",
                         help="With --uninstall, also remove mini-node data under host_path")
+    parser.add_argument("--private-tls", action="store_true",
+                        help="Generate a local Root CA and wildcard TLS certificate and configure cluster CA trust (for private/internal domains)")
+    parser.add_argument("--private-tls-only", action="store_true",
+                        help="Run only private TLS host preparation and cluster CA trust setup without deploying services")
+    parser.add_argument("--force-renew-tls", action="store_true",
+                        help="With --private-tls or --private-tls-only, regenerate the local Root CA and wildcard certificate")
     args = parser.parse_args()
+
+    if args.force_renew_tls and not (args.private_tls or args.private_tls_only):
+        parser.error("--force-renew-tls requires --private-tls or --private-tls-only")
 
     if args.k8s:
         KUBECTL = "kubectl"
@@ -5806,6 +5838,23 @@ if __name__ == '__main__':
         uninstall_mini_node(config=CONFIG, purge_data=args.purge_data)
         exit(0)
 
+    private_tls_domain = (getattr(CONFIG, "public_domain", "") or "").strip()
+    private_tls_apiserver_ip = (getattr(CONFIG, "kubeapiserver_ip", "") or "").strip()
+
+    if args.private_tls_only:
+        private_tls.prepare_private_tls(
+            private_tls_domain,
+            private_tls_apiserver_ip,
+            is_minikube=USE_MINIKUBE,
+            force_renew=args.force_renew_tls,
+        )
+        private_tls.configure_cluster_private_tls(
+            private_tls_domain,
+            private_tls_apiserver_ip,
+            is_minikube=USE_MINIKUBE,
+        )
+        exit(0)
+
     flavor = str(args.FLAVOR).lower()
     while flavor not in FLAVORS:
         print("Unknown flavor, please select one option:")
@@ -5818,6 +5867,21 @@ if __name__ == '__main__':
         except (ValueError, IndexError): flavor = ""
     print(flavor)
 
+    if args.private_tls:
+        private_tls.prepare_private_tls(
+            private_tls_domain,
+            private_tls_apiserver_ip,
+            is_minikube=USE_MINIKUBE,
+            force_renew=args.force_renew_tls,
+        )
+
     install(flavor)
+
+    if args.private_tls:
+        private_tls.configure_cluster_private_tls(
+            private_tls_domain,
+            private_tls_apiserver_ip,
+            is_minikube=USE_MINIKUBE,
+        )
 
     exit(0)

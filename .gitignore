@@ -1,0 +1,20 @@
+# Local configuration, secrets, and generated TLS certificates/backups
+config.private.yaml
+*.private.*
+certs.private/
+mininode-tls-backup.yaml
+mininode-tls-cert-backup.yaml
+guacamole-eucaim-user-creator-password.txt
+eucaim-search-token.txt
+token.csv
+
+# Runtime clones, temporary staging directories, and installer outputs
+k8s-deploy-node/
+etl-toolset-tmp/
+workstation-charts-tmp/
+mininode-iptables-rules
+*.backup
+
+# Python bytecode cache
+__pycache__/
+*.pyc
